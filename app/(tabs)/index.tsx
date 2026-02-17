@@ -1,98 +1,328 @@
-import { Image } from 'expo-image';
-import { Platform, StyleSheet } from 'react-native';
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { Image, Pressable, StyleSheet, Text, View } from "react-native";
+import "react-native-gesture-handler";
+import { runOnJS } from "react-native-reanimated";
+import { SafeAreaView } from "react-native-safe-area-context";
+import {
+  Camera,
+  useCameraDevice,
+  useFrameProcessor,
+} from "react-native-vision-camera";
+import {
+  Face,
+  FrameFaceDetectionOptions,
+  useFaceDetector,
+} from "react-native-vision-camera-face-detector";
 
-import { HelloWave } from '@/components/hello-wave';
-import ParallaxScrollView from '@/components/parallax-scroll-view';
-import { ThemedText } from '@/components/themed-text';
-import { ThemedView } from '@/components/themed-view';
-import { Link } from 'expo-router';
+/**
+ * Jewelry definitions (MVP: Earrings + Necklace)
+ * Use transparent PNGs with decent proportions.
+ */
+type JewelryType = "earrings" | "necklace";
 
-export default function HomeScreen() {
+type JewelryItem = {
+  id: string;
+  type: JewelryType;
+  label: string;
+  source: any;
+};
+
+const JEWELRY: JewelryItem[] = [
+  {
+    id: "earring1",
+    type: "earrings",
+    label: "Earrings 1",
+    source: require("../../assets/jewelry/earring1.png"),
+  },
+  {
+    id: "earring2",
+    type: "earrings",
+    label: "Earrings 2",
+    source: require("../../assets/jewelry/earring2.png"),
+  },
+  {
+    id: "necklace1",
+    type: "necklace",
+    label: "Necklace 1",
+    source: require("../../assets/jewelry/necklace1.png"),
+  },
+  {
+    id: "necklace2",
+    type: "necklace",
+    label: "Necklace 2",
+    source: require("../../assets/jewelry/necklace2.png"),
+  },
+];
+
+function clamp(n: number, min: number, max: number) {
+  "worklet";
+  return Math.max(min, Math.min(max, n));
+}
+
+export default function App() {
+  const device = useCameraDevice("front");
+  const cameraRef = useRef<Camera>(null);
+
+  const [hasPerm, setHasPerm] = useState(false);
+  const [selectedId, setSelectedId] = useState(JEWELRY[0].id);
+
+  const selected = useMemo(
+    () => JEWELRY.find((j) => j.id === selectedId) ?? JEWELRY[0],
+    [selectedId],
+  );
+
+  // Face detector options (balanced, real-time)
+  const faceDetectionOptions = useMemo<FrameFaceDetectionOptions>(
+    () => ({
+      performanceMode: "fast",
+      landmarkMode: "all",
+      contourMode: "none",
+      classificationMode: "none",
+      trackingEnabled: true,
+      minFaceSize: 0.15,
+    }),
+    [],
+  );
+
+  // Face detector plugin
+  const { detectFaces } = useFaceDetector(faceDetectionOptions);
+  const [faces, setFaces] = useState<Face[]>([]);
+
+  const frameProcessor = useFrameProcessor(
+    (frame) => {
+      "worklet";
+      const detectedFaces = detectFaces(frame);
+      runOnJS(setFaces)(detectedFaces);
+    },
+    [detectFaces],
+  );
+
+  useEffect(() => {
+    (async () => {
+      const cam = await Camera.requestCameraPermission();
+      setHasPerm(cam === "granted");
+    })();
+  }, []);
+
+  // Pick the “main” face: biggest bounding box
+  const mainFace = useMemo(() => {
+    if (!faces?.length) return null;
+    return faces
+      .slice()
+      .sort(
+        (a: Face, b: Face) =>
+          b.bounds.width * b.bounds.height - a.bounds.width * a.bounds.height,
+      )[0];
+  }, [faces]);
+
+  if (!device) {
+    return (
+      <SafeAreaView style={styles.center}>
+        <Text style={styles.text}>No camera device found.</Text>
+      </SafeAreaView>
+    );
+  }
+
+  if (!hasPerm) {
+    return (
+      <SafeAreaView style={styles.center}>
+        <Text style={styles.text}>Camera permission required.</Text>
+      </SafeAreaView>
+    );
+  }
+
   return (
-    <ParallaxScrollView
-      headerBackgroundColor={{ light: '#A1CEDC', dark: '#1D3D47' }}
-      headerImage={
-        <Image
-          source={require('@/assets/images/partial-react-logo.png')}
-          style={styles.reactLogo}
+    <SafeAreaView style={styles.root}>
+      <View style={styles.previewWrap}>
+        <Camera
+          ref={cameraRef}
+          style={StyleSheet.absoluteFill}
+          device={device}
+          isActive={true}
+          // Front cam should mirror so overlay feels natural
+          // If you prefer non-mirrored math, set mirror={false} and adjust x below.
+          // @ts-ignore
+          mirror={true}
+          frameProcessor={frameProcessor}
+          frameProcessorFps={12}
         />
-      }>
-      <ThemedView style={styles.titleContainer}>
-        <ThemedText type="title">Welcome!</ThemedText>
-        <HelloWave />
-      </ThemedView>
-      <ThemedView style={styles.stepContainer}>
-        <ThemedText type="subtitle">Step 1: Try it</ThemedText>
-        <ThemedText>
-          Edit <ThemedText type="defaultSemiBold">app/(tabs)/index.tsx</ThemedText> to see changes.
-          Press{' '}
-          <ThemedText type="defaultSemiBold">
-            {Platform.select({
-              ios: 'cmd + d',
-              android: 'cmd + m',
-              web: 'F12',
-            })}
-          </ThemedText>{' '}
-          to open developer tools.
-        </ThemedText>
-      </ThemedView>
-      <ThemedView style={styles.stepContainer}>
-        <Link href="/modal">
-          <Link.Trigger>
-            <ThemedText type="subtitle">Step 2: Explore</ThemedText>
-          </Link.Trigger>
-          <Link.Preview />
-          <Link.Menu>
-            <Link.MenuAction title="Action" icon="cube" onPress={() => alert('Action pressed')} />
-            <Link.MenuAction
-              title="Share"
-              icon="square.and.arrow.up"
-              onPress={() => alert('Share pressed')}
-            />
-            <Link.Menu title="More" icon="ellipsis">
-              <Link.MenuAction
-                title="Delete"
-                icon="trash"
-                destructive
-                onPress={() => alert('Delete pressed')}
-              />
-            </Link.Menu>
-          </Link.Menu>
-        </Link>
 
-        <ThemedText>
-          {`Tap the Explore tab to learn more about what's included in this starter app.`}
-        </ThemedText>
-      </ThemedView>
-      <ThemedView style={styles.stepContainer}>
-        <ThemedText type="subtitle">Step 3: Get a fresh start</ThemedText>
-        <ThemedText>
-          {`When you're ready, run `}
-          <ThemedText type="defaultSemiBold">npm run reset-project</ThemedText> to get a fresh{' '}
-          <ThemedText type="defaultSemiBold">app</ThemedText> directory. This will move the current{' '}
-          <ThemedText type="defaultSemiBold">app</ThemedText> to{' '}
-          <ThemedText type="defaultSemiBold">app-example</ThemedText>.
-        </ThemedText>
-      </ThemedView>
-    </ParallaxScrollView>
+        {/* Jewelry overlay */}
+        <TryOnOverlay face={mainFace} selected={selected} />
+
+        {/* Debug: face count */}
+        <View style={styles.debugPill}>
+          <Text style={styles.debugText}>faces: {faces?.length ?? 0}</Text>
+        </View>
+      </View>
+
+      {/* Jewelry picker */}
+      <View style={styles.picker}>
+        <Text style={styles.pickerTitle}>Pick jewelry</Text>
+        <View style={styles.pickerRow}>
+          {JEWELRY.map((j) => {
+            const active = j.id === selectedId;
+            return (
+              <Pressable
+                key={j.id}
+                onPress={() => setSelectedId(j.id)}
+                style={[styles.chip, active && styles.chipActive]}
+              >
+                <Text
+                  style={[styles.chipText, active && styles.chipTextActive]}
+                >
+                  {j.label}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </View>
+
+        <Text style={styles.note}>
+          MVP: Earrings + Necklace (live face tracking). For rings/hands, we add
+          hand landmarks next.
+        </Text>
+      </View>
+    </SafeAreaView>
+  );
+}
+
+function TryOnOverlay({
+  face,
+  selected,
+}: {
+  face: Face | null;
+  selected: JewelryItem;
+}) {
+  if (!face) return null;
+
+  // Face bounds are in the preview coordinate space from VisionCamera.
+  // We'll place jewelry relative to face box.
+  const { x, y, width, height } = face.bounds;
+
+  // Basic anchors:
+  // - Earrings: near left/right edges slightly below upper third
+  // - Necklace: centered below chin area (bottom of face box + offset)
+  const centerX = x + width / 2;
+
+  // Earrings
+  const earY = y + height * 0.48; // around mid-face/jaw region
+  const leftEarX = x + width * 0.18;
+  const rightEarX = x + width * 0.82;
+
+  // Necklace
+  const neckY = y + height * 1.02;
+  const neckX = centerX;
+
+  // Scale jewelry based on face size
+  const earringSize = clamp(width * 0.18, 30, 120);
+  const necklaceW = clamp(width * 1.0, 120, 520);
+  const necklaceH = necklaceW * 0.45;
+
+  if (selected.type === "earrings") {
+    return (
+      <>
+        <Image
+          source={selected.source}
+          style={[
+            styles.jewelry,
+            {
+              width: earringSize,
+              height: earringSize * 1.4,
+              left: leftEarX - earringSize / 2,
+              top: earY - (earringSize * 1.4) / 2,
+              opacity: 0.95,
+            },
+          ]}
+          resizeMode="contain"
+        />
+        <Image
+          source={selected.source}
+          style={[
+            styles.jewelry,
+            {
+              width: earringSize,
+              height: earringSize * 1.4,
+              left: rightEarX - earringSize / 2,
+              top: earY - (earringSize * 1.4) / 2,
+              opacity: 0.95,
+            },
+          ]}
+          resizeMode="contain"
+        />
+      </>
+    );
+  }
+
+  // Necklace
+  return (
+    <Image
+      source={selected.source}
+      style={[
+        styles.jewelry,
+        {
+          width: necklaceW,
+          height: necklaceH,
+          left: neckX - necklaceW / 2,
+          top: neckY - necklaceH / 2,
+          opacity: 0.95,
+        },
+      ]}
+      resizeMode="contain"
+    />
   );
 }
 
 const styles = StyleSheet.create({
-  titleContainer: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
+  root: { flex: 1, backgroundColor: "#0b0b0f" },
+  previewWrap: { flex: 1, overflow: "hidden" },
+
+  picker: {
+    padding: 12,
+    borderTopWidth: 1,
+    borderTopColor: "rgba(255,255,255,0.08)",
+    backgroundColor: "#0b0b0f",
   },
-  stepContainer: {
-    gap: 8,
-    marginBottom: 8,
+  pickerTitle: {
+    color: "white",
+    fontSize: 16,
+    fontWeight: "700",
+    marginBottom: 10,
   },
-  reactLogo: {
-    height: 178,
-    width: 290,
-    bottom: 0,
-    left: 0,
-    position: 'absolute',
+  pickerRow: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
+  chip: {
+    paddingVertical: 8,
+    paddingHorizontal: 10,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.18)",
   },
+  chipActive: { backgroundColor: "white" },
+  chipText: { color: "white", fontSize: 12, fontWeight: "600" },
+  chipTextActive: { color: "#0b0b0f" },
+
+  note: {
+    marginTop: 10,
+    color: "rgba(255,255,255,0.6)",
+    fontSize: 12,
+    lineHeight: 16,
+  },
+
+  jewelry: {
+    position: "absolute",
+  },
+
+  debugPill: {
+    position: "absolute",
+    top: 14,
+    left: 14,
+    paddingVertical: 6,
+    paddingHorizontal: 10,
+    borderRadius: 999,
+    backgroundColor: "rgba(0,0,0,0.55)",
+  },
+  debugText: { color: "white", fontSize: 12, fontWeight: "700" },
+
+  center: { flex: 1, alignItems: "center", justifyContent: "center" },
+  text: { color: "white", fontSize: 16 },
 });
